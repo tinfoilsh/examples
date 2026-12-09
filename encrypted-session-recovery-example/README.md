@@ -31,7 +31,7 @@ Open http://localhost:5173 and send a message.
 ## Prerequisites
 
 - Go 1.21+
-- Node.js 18+
+- Node.js 22.23.4+, 24.22.1+, or 26.12.1+
 - A Tinfoil API key
 
 ## How It Works
