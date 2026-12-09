@@ -31,6 +31,8 @@ var (
 func main() {
 	http.HandleFunc("/v1/chat/completions", proxyHandler)
 	http.HandleFunc("/v1/responses", proxyHandler)
+	// Only the Swift client fetches attestation through the proxy; the
+	// TypeScript client fetches it from Tinfoil directly.
 	http.HandleFunc("/attestation", attestationHandler)
 
 	log.Println("proxy listening on :8080")

@@ -1,6 +1,8 @@
-import { SecureClient, TinfoilError, AttestationError } from "tinfoil";
+import { RouterHTTPClient } from "tinfoil";
 
 type Role = "user" | "assistant";
+
+const PROXY_ORIGIN = "http://localhost:8080";
 
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -14,15 +16,23 @@ const messages = requireElement<HTMLDivElement>("#messages");
 const input = requireElement<HTMLInputElement>("#messageInput");
 const sendButton = requireElement<HTMLButtonElement>("#sendBtn");
 
+let routerPromise: Promise<RouterHTTPClient> | undefined;
+
 // Configure the client to connect to your proxy server
-// baseURL: Your proxy server that adds authentication and custom logic
-// attestationBundleURL: Route attestation requests through the proxy too
-// The SDK fetches enclave config from the attestation bundle
+// proxyURL: Your proxy server that adds authentication and custom logic
+// The SDK verifies the router's attestation directly with Tinfoil
 // The enclave URL is sent to the proxy via the X-Tinfoil-Enclave-Url header
-const client = new SecureClient({
-  baseURL: "http://localhost:8080/",
-  attestationBundleURL: "http://localhost:8080",
-});
+// The client is created and verified on the first send. A failed creation is
+// retried on the next send instead of being cached.
+function getRouter(): Promise<RouterHTTPClient> {
+  routerPromise ??= RouterHTTPClient.create({
+    transport: { kind: "ehbp", proxyURL: PROXY_ORIGIN },
+  }).catch((err: unknown) => {
+    routerPromise = undefined;
+    throw err;
+  });
+  return routerPromise;
+}
 
 function appendMessage(text: string, role: Role): HTMLDivElement {
   const wrapper = document.createElement("div");
@@ -131,21 +141,7 @@ async function sendMessage(): Promise<void> {
   sendButton.disabled = true;
 
   try {
-    // Wait for the client to complete attestation verification.
-    // TinfoilError: transient network issue -- just call ready() again to retry.
-    // AttestationError: security issue -- call reset() to get a fresh bundle and re-verify.
-    try {
-      await client.ready();
-    } catch (err) {
-      if (err instanceof TinfoilError) {
-        await client.ready();
-      } else if (err instanceof AttestationError) {
-        client.reset();
-        await client.ready();
-      } else {
-        throw err;
-      }
-    }
+    const router = await getRouter();
 
     const requestBody = JSON.stringify({
       model: "gpt-oss-120b", // switch model to any model available in the tinfoil inference api: https://tinfoil.sh/inference
@@ -153,7 +149,7 @@ async function sendMessage(): Promise<void> {
       stream: true,
     });
 
-    const response = await client.fetch("/v1/chat/completions", {
+    const response = await router.fetch(new URL("v1/chat/completions", router.baseURL), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
