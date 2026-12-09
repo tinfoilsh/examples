@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -11,7 +12,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/tinfoilsh/tinfoil-go/verifier/client"
+	"github.com/tinfoilsh/tinfoil-go"
 )
 
 func main() {
@@ -30,14 +31,14 @@ func main() {
 
 	// Attest the storage enclave before sending any data.
 	fmt.Printf("Attesting storage enclave %s (%s)...\n", storageHost, storageRepo)
-	sc := client.NewSecureClient(storageHost, storageRepo)
-	httpClient, err := sc.HTTPClient()
+	storage, err := tinfoil.NewEnclaveHTTPClient(context.Background(), storageHost, tinfoil.RepoPin{Repo: storageRepo}, nil)
 	if err != nil {
 		log.Fatalf("attestation failed: %v", err)
 	}
 	fmt.Println("  Attested.")
 
-	baseURL := "https://" + storageHost
+	httpClient := storage.Client
+	baseURL := storage.BaseURL()
 
 	// 1. Generate and register encryption key
 	key := make([]byte, 32)
@@ -47,7 +48,7 @@ func main() {
 	keyB64 := base64.StdEncoding.EncodeToString(key)
 
 	fmt.Printf("Uploading key for user %q...\n", userID)
-	if err := postJSON(httpClient, baseURL+"/upload_key", map[string]string{
+	if err := postJSON(httpClient, baseURL+"upload_key", map[string]string{
 		"user_id": userID,
 		"key":     keyB64,
 	}, nil); err != nil {
@@ -62,7 +63,7 @@ func main() {
 	var storeResp struct {
 		ItemID string `json:"item_id"`
 	}
-	if err := postJSON(httpClient, baseURL+"/store", map[string]string{
+	if err := postJSON(httpClient, baseURL+"store", map[string]string{
 		"user_id": userID,
 		"data":    base64.StdEncoding.EncodeToString(sampleData),
 	}, &storeResp); err != nil {
