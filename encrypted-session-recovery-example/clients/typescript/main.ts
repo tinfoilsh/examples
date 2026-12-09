@@ -1,6 +1,6 @@
 import {
-  SecureClient,
-  AttestationError,
+  RouterHTTPClient,
+  sessionRecoveryToken,
   serializeSessionRecoveryToken,
   deserializeSessionRecoveryToken,
   decryptResponseWithToken,
@@ -91,10 +91,19 @@ function appendMessage(text: string, role: Role): HTMLDivElement {
 // Secure client
 // ---------------------------------------------------------------------------
 
-const client = new SecureClient({
-  baseURL: "http://localhost:8080/",
-  attestationBundleURL: "http://localhost:8080",
-});
+let routerPromise: Promise<RouterHTTPClient> | undefined;
+
+// Created and verified on the first send. A failed creation is retried on
+// the next send instead of being cached.
+function getRouter(): Promise<RouterHTTPClient> {
+  routerPromise ??= RouterHTTPClient.create({
+    transport: { kind: "ehbp", proxyURL: PROXY_ORIGIN },
+  }).catch((err: unknown) => {
+    routerPromise = undefined;
+    throw err;
+  });
+  return routerPromise;
+}
 
 // ---------------------------------------------------------------------------
 // SSE stream consumption
@@ -191,20 +200,13 @@ async function sendMessage(): Promise<void> {
   sendButton.disabled = true;
 
   try {
-    try {
-      await client.ready();
-    } catch (err) {
-      if (err instanceof AttestationError) {
-        client.reset();
-      }
-      await client.ready();
-    }
+    const router = await getRouter();
 
     const sessionId = generateSessionId();
     console.log("[session] created:", sessionId);
     setStatus(`session: ${sessionId}`, "streaming");
 
-    const response = await client.fetch("/v1/chat/completions", {
+    const response = await router.fetch(new URL("v1/chat/completions", router.baseURL), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -223,7 +225,7 @@ async function sendMessage(): Promise<void> {
     // Save recovery token before reading the stream.
     // If the tab closes mid-stream, we can recover from the proxy buffer.
     try {
-      const token = await client.getSessionRecoveryToken();
+      const token = await sessionRecoveryToken(response);
       const stored: StoredRecovery = {
         sessionId,
         token: serializeSessionRecoveryToken(token),

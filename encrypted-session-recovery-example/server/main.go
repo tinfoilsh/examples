@@ -106,7 +106,6 @@ func (sw *sessionWriter) Write(p []byte) (int, error) {
 func main() {
 	http.HandleFunc("/v1/chat/completions", proxyHandler)
 	http.HandleFunc("/v1/responses", proxyHandler)
-	http.HandleFunc("/attestation", attestationHandler)
 	http.HandleFunc("/recovery/", recoveryRouter)
 
 	log.Println("proxy listening on :8080")
@@ -328,35 +327,6 @@ func recoveryFetch(w http.ResponseWriter, id string) {
 			return
 		}
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Attestation proxy
-// ---------------------------------------------------------------------------
-
-func attestationHandler(w http.ResponseWriter, r *http.Request) {
-	setCORS(w, "GET, OPTIONS", "Content-Type", "")
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	resp, err := http.Get("https://atc.tinfoil.sh/attestation")
-	if err != nil {
-		http.Error(w, "failed to fetch attestation bundle", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		w.Header().Set("Content-Type", ct)
-	}
-	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
 }
 
 // ---------------------------------------------------------------------------

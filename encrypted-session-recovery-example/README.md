@@ -41,10 +41,12 @@ The proxy does not decrypt the response, it simply stores the stream in a table 
 at a later point in time. If the client saved the session state (e.g., in localStorage) then it will be able to 
 request and recover the stream at any future point in time. 
 
+The client creates a `RouterHTTPClient` with the proxy as its EHBP `proxyURL`. It verifies the router's attestation directly with Tinfoil, then sends encrypted requests through the proxy, which forwards them to the enclave named in the `X-Tinfoil-Enclave-Url` header.
+
 **Before streaming starts:**
 1. Client generates a random session ID and sends it via the `X-Session-Id` header
-2. Proxy creates an buffer (in our case the buffer is in-memory but it can be a database) for that session and writes the encrypted response from the secure enclave into it.  
-3. The client extracts a 64-byte recovery token (the HPKE exported secret + request enc) from the active encryption context and saves it to `localStorage` along with the session ID. 
+2. Proxy creates an buffer (in our case the buffer is in-memory but it can be a database) for that session and writes the encrypted response from the secure enclave into it, along with its `Ehbp-Response-Nonce` and `Content-Type` headers.  
+3. Before reading the stream, the client gets the recovery token (the HPKE exported secret + request enc) from the response with `sessionRecoveryToken(response)` and saves it to `localStorage` along with the session ID. 
 
 **If the tab closes mid-stream:**
 The proxy detects the client disconnect but keeps the upstream enclave connection alive (using a background context) and continues buffering the response. 
@@ -52,7 +54,7 @@ The proxy detects the client disconnect but keeps the upstream enclave connectio
 **When the user reopens the page:**
 4. The client finds the recovery token in `localStorage` and polls `GET /recovery/{id}/status`
 5. Once the proxy reports the session is `complete`, the client fetches the full buffered response from `GET /recovery/{id}`
-7. Client reconstructs the session token from `localStorage` and calls `SecureClient.decryptRecoveryResponse()` to decrypt the buffered response
+7. Client reconstructs the session token from `localStorage` and calls `decryptResponseWithToken()`, which uses the buffered `Ehbp-Response-Nonce` header, to decrypt the buffered response
 8. The decrypted response is streamed through the same SSE parser and rendered in the chat UI
 
 The client sends `DELETE /recovery/{id}` after a successful normal completion to clean up the buffer.
@@ -63,7 +65,6 @@ The client sends `DELETE /recovery/{id}` after a successful normal completion to
 |------|--------|-------------|
 | `/v1/chat/completions` | POST | Forwards encrypted request to the enclave, buffers response if `X-Session-Id` is set |
 | `/v1/responses` | POST | Same as above |
-| `/attestation` | GET | Proxies attestation bundles from `https://atc.tinfoil.sh/attestation` |
 | `/recovery/{id}/status` | GET | Returns `{"status": "not_found\|in_progress\|complete", "bytes": N}` |
 | `/recovery/{id}` | GET | Returns the buffered encrypted response (once complete) |
 | `/recovery/{id}` | DELETE | Removes the session buffer |
