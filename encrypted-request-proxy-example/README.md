@@ -27,13 +27,13 @@ cd server && go run main.go
 cd clients/typescript && npm install && npx vite
 ```
 
-Open http://localhost:5173 and send a message.
+Open http://localhost:5173 and send a message. To use the Swift client instead, run `swift run` in `clients/swift`.
 
 ## Prerequisites
 
 - Go 1.21+
 - Node.js 22.23.4+, 24.22.1+, or 26.12.1+ (for TypeScript example)
-- Swift 5.9+ (for Swift example)
+- Swift 5.9+ on macOS 14+ (for Swift example)
 - A Tinfoil API key
 
 ## What the Proxy Does
@@ -41,11 +41,10 @@ Open http://localhost:5173 and send a message.
 1. **Forwards `/v1/chat/completions` and `/v1/responses`** — Routes encrypted requests to the enclave specified in the `X-Tinfoil-Enclave-Url` header
 2. **Adds authentication** — Injects your `TINFOIL_API_KEY` as the Bearer token
 3. **Preserves encryption headers** — Copies `Ehbp-Encapsulated-Key` (request) and `Ehbp-Response-Nonce` (response)
-4. **Serves `/attestation` for the Swift client** — Proxies the attestation bundle from Tinfoil, which the Swift client fetches through the proxy
 
 The proxy sees routing metadata but **cannot decrypt** the request or response bodies.
 
-The TypeScript client creates a `RouterHTTPClient` with the proxy as its EHBP `proxyURL`. It verifies the router's attestation directly with Tinfoil, then sends encrypted requests through the proxy, which forwards them to the enclave named in the `X-Tinfoil-Enclave-Url` header. It does not use the proxy's `/attestation` route.
+Both clients create a `RouterHTTPClient` that uses the proxy as its EHBP proxy URL (`proxyURL` in TypeScript, `transport: .ehbp(proxyURL:)` in Swift). They verify the router's attestation directly with Tinfoil, then send encrypted requests through the proxy, which forwards them to the enclave named in the `X-Tinfoil-Enclave-Url` header.
 
 ---
 
@@ -55,7 +54,6 @@ The TypeScript client creates a `RouterHTTPClient` with the proxy as its EHBP `p
 
 | Path | Method | Description |
 |------|--------|-------------|
-| `/attestation` | GET | Proxy to `https://atc.tinfoil.sh/attestation` (used by the Swift client only) |
 | `/v1/chat/completions` | POST | Forward to the URL in `X-Tinfoil-Enclave-Url` header |
 | `/v1/responses` | POST | Forward to the URL in `X-Tinfoil-Enclave-Url` header |
 
@@ -125,7 +123,7 @@ Parse with a simple split on `,` and `=`.
 
 ## Request Flow
 
-This is the TypeScript client's flow:
+Both clients follow this flow:
 
 ```
 Client                    Proxy                     Tinfoil
@@ -160,5 +158,3 @@ Client                    Proxy                     Tinfoil
 ```
 
 The proxy adds authentication and reads usage metrics, but cannot decrypt the bodies.
-
-The Swift client instead fetches the attestation bundle through the proxy's `/attestation` route, which forwards it from `https://atc.tinfoil.sh/attestation`, before sending the same encrypted requests.

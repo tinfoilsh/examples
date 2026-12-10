@@ -1,34 +1,33 @@
 import Foundation
-import TinfoilAI
-import OpenAI
+import Tinfoil
 
 @main
 struct TinfoilExample {
+    static let proxyURL = URL(string: "http://localhost:8080")!
+
     static func main() async {
         print("Tinfoil Swift SDK Example")
         print("=========================\n")
 
         do {
-            print("Creating TinfoilAI client...")
+            print("Creating the client...")
             print("This will:")
-            print("  1. Fetch attestation bundle through proxy")
-            print("  2. Verify the enclave (remote attestation)")
-            print("  3. Set up EHBP encryption")
-            print("  4. Send requests through proxy at http://localhost:8080\n")
+            print("  1. Find a Tinfoil router and verify its enclave (remote attestation)")
+            print("  2. Seal request bodies to the verified enclave's key (EHBP)")
+            print("  3. Send requests through the proxy at \(proxyURL)\n")
 
-            let client = try await TinfoilAI.create(
-                baseURL: "http://localhost:8080",
-                attestationBundleURL: "http://localhost:8080",
-                onVerification: { doc in
-                    if let doc = doc {
-                        print("Verification completed:")
-                        print("  Enclave host: \(doc.enclaveHost)")
-                        print("  Code fingerprint: \(doc.codeFingerprint)")
-                        print("  Enclave fingerprint: \(doc.enclaveFingerprint)")
-                        print("  Security verified: \(doc.securityVerified)\n")
-                    }
-                }
-            )
+            let router = try await RouterHTTPClient(options: .init(
+                transport: .ehbp(proxyURL: proxyURL)
+            ))
+            if let facts = await router.currentVerification?.verifiedFacts {
+                print("Verification completed:")
+                print("  Enclave host: \(router.enclave)")
+                print("  Config repo: \(facts.configRepo)")
+                print("  Code digest: \(facts.codeDigest)\n")
+            }
+
+            // The proxy adds the API key, so the client sends none of its own.
+            let client = try OpenAIClient(httpClient: router, apiKey: "")
 
             print("Client ready! Sending chat request...\n")
 
@@ -50,10 +49,8 @@ struct TinfoilExample {
 
             print("Example completed successfully!")
 
-        } catch TinfoilError.missingAPIKey {
-            print("Error: API key not found.")
-            print("Set the TINFOIL_API_KEY environment variable:")
-            print("  export TINFOIL_API_KEY=<YOUR_API_KEY>")
+        } catch let error as TinfoilError {
+            print("Error (\(error.category)): \(error.message)")
 
         } catch {
             print("Error: \(error)")

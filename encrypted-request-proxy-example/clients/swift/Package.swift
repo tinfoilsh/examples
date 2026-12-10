@@ -7,13 +7,13 @@ let package = Package(
         .macOS(.v14)
     ],
     dependencies: [
-        .package(url: "https://github.com/tinfoilsh/tinfoil-swift", from: "0.4.0")
+        .package(url: "https://github.com/tinfoilsh/tinfoil-swift", from: "0.9.0")
     ],
     targets: [
         .executableTarget(
             name: "TinfoilExample",
             dependencies: [
-                .product(name: "TinfoilAI", package: "tinfoil-swift")
+                .product(name: "Tinfoil", package: "tinfoil-swift")
             ],
             path: "Sources"
         )
