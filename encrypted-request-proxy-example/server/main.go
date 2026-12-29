@@ -5,21 +5,27 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
+
+	"github.com/google/uuid"
 )
 
 const (
 	// Header containing the enclave URL that the client verified
 	enclaveURLHeader = "X-Tinfoil-Enclave-Url"
+	routerOrigin     = "https://inference.tinfoil.sh"
+	routerZeroOrigin = "https://router-0.tinfoil.sh"
 
 	// Tinfoil usage metrics headers
 	usageMetricsRequestHeader  = "X-Tinfoil-Request-Usage-Metrics"
 	usageMetricsResponseHeader = "X-Tinfoil-Usage-Metrics"
+	clientRequestIDHeader      = "X-Tinfoil-Client-Request-Id"
 
 	// CORS headers allowed in requests (add your custom headers here)
 	allowHeaders = "Accept, Authorization, Content-Type, Ehbp-Encapsulated-Key, X-Tinfoil-Enclave-Url, Your-Custom-Request-Header"
 
 	// CORS headers exposed to the browser in responses (add your custom headers here)
-	exposeHeaders = "Ehbp-Response-Nonce, Your-Custom-Response-Header"
+	exposeHeaders = "Ehbp-Response-Nonce, Your-Custom-Response-Header, " + clientRequestIDHeader
 )
 
 // These encryption headers must be preserved for the protocol to work
@@ -37,8 +43,6 @@ func main() {
 }
 
 func proxyHandler(w http.ResponseWriter, r *http.Request) {
-	log.Printf("Received %s request from %s", r.Method, r.RemoteAddr)
-
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
@@ -58,10 +62,14 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get upstream URL from the X-Tinfoil-Enclave-Url header
-	upstreamBase := r.Header.Get(enclaveURLHeader)
+	upstreamBase := strings.TrimSuffix(r.Header.Get(enclaveURLHeader), "/")
 	if upstreamBase == "" {
 		log.Println("Error: X-Tinfoil-Enclave-Url header not provided")
 		http.Error(w, "X-Tinfoil-Enclave-Url header required", http.StatusBadRequest)
+		return
+	}
+	if upstreamBase != routerOrigin && upstreamBase != routerZeroOrigin {
+		http.Error(w, "Unapproved router", http.StatusBadRequest)
 		return
 	}
 	upstreamURL := upstreamBase + r.URL.Path
@@ -81,6 +89,15 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Request usage metrics from Tinfoil for billing
 	req.Header.Set(usageMetricsRequestHeader, "true")
+	id, err := uuid.NewRandom()
+	if err != nil {
+		http.Error(w, "Could not generate request ID", http.StatusInternalServerError)
+		return
+	}
+	requestID := id.String()
+	req.Header.Set(clientRequestIDHeader, requestID)
+	w.Header().Set(clientRequestIDHeader, requestID)
+	log.Printf("Forwarding %s client_request_id=%s", r.URL.Path, requestID)
 
 	// Required: Copy encryption headers from the client request
 	copyHeaders(req.Header, r.Header, ehbpRequestHeaders...)
@@ -91,7 +108,10 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Custom request header received: %s", customHeader)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := client.Do(req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -107,7 +127,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Log usage metrics from response header (non-streaming) for billing
 	if usage := resp.Header.Get(usageMetricsResponseHeader); usage != "" {
-		log.Printf("Usage metrics (header): %s", usage)
+		log.Printf("Usage metrics (header) client_request_id=%s: %s", requestID, usage)
 	}
 
 	// Optional: Add custom headers to the response based on proxy logic
@@ -133,7 +153,7 @@ func proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	// After body is fully read, log usage metrics from trailer (streaming) for billing
 	if usage := resp.Trailer.Get(usageMetricsResponseHeader); usage != "" {
-		log.Printf("Usage metrics (trailer): %s", usage)
+		log.Printf("Usage metrics (trailer) client_request_id=%s: %s", requestID, usage)
 	}
 }
 

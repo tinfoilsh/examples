@@ -41,6 +41,9 @@ Open http://localhost:5173 and send a message. To use the Swift client instead, 
 1. **Forwards `/v1/chat/completions` and `/v1/responses`** — Routes encrypted requests to the enclave specified in the `X-Tinfoil-Enclave-Url` header
 2. **Adds authentication** — Injects your `TINFOIL_API_KEY` as the Bearer token
 3. **Preserves encryption headers** — Copies `Ehbp-Encapsulated-Key` (request) and `Ehbp-Response-Nonce` (response)
+4. **Tracks each attempt** — Generates a UUID before forwarding and returns it to the client in `X-Tinfoil-Client-Request-Id`.
+
+The example accepts only the two router origins listed in `server/main.go`. Keep this list in sync with the routers you trust. Authenticate callers before exposing the proxy to other users.
 
 The proxy sees routing metadata but **cannot decrypt** the request or response bodies.
 
@@ -69,12 +72,14 @@ Both clients create a `RouterHTTPClient` that uses the proxy as its EHBP proxy U
 
 ```
 Access-Control-Allow-Headers: Ehbp-Encapsulated-Key, X-Tinfoil-Enclave-Url
-Access-Control-Expose-Headers: Ehbp-Response-Nonce
+Access-Control-Expose-Headers: Ehbp-Response-Nonce, X-Tinfoil-Client-Request-Id
 ```
 
 ---
 
 ## Usage Metrics for Billing
+
+The proxy logs `client_request_id` before it sends each request. In production, save the ID and start time with your own billing record. If the stream closes before the trailer arrives, [look up model usage by UUID](https://docs.tinfoil.sh/admin/admin-api#reconciling-usage-per-request) from your backend. Keep the admin key out of the client and inference requests. Each retry uses a fresh UUID and can incur a separate charge.
 
 Since EHBP encrypts request/response bodies, your proxy cannot see token counts in the JSON. Tinfoil provides usage metrics via HTTP headers so you can bill your users.
 
